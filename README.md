@@ -1,3 +1,4 @@
+
 # Real-Time High-Order Control Barrier Function (HO-CBF) Safety Filter
 
 ![C++17](https://img.shields.io/badge/C%2B%2B-17-blue.svg)
@@ -14,44 +15,44 @@ This repository provides an end-to-end framework: symbolic derivation via SymPy,
 ## Technical Overview
 
 ### The Relative Degree r = 2 Safety Problem
-For mechanical systems governed by second-order kinematics ($\dot{x} = [v_x, v_y, u_x, u_y]^T$), control inputs $u$ act on acceleration. Given a spatial distance barrier function to a dynamic obstacle $i$:
+For mechanical systems governed by second-order kinematics (ẋ = [vₓ, vᵧ, uₓ, uᵧ]ᵀ), control inputs **u** act on acceleration. Given a spatial distance barrier function to a dynamic obstacle *i*:
 
-$$h_i(x, t) = \Vert{}p - p_{o,i}\Vert{}^2 - R_i^2 \ge 0$$
+> **hᵢ(x, t) = ‖p - pₒ,ᵢ‖² - Rᵢ² ≥ 0**
 
 Taking the first time derivative yields velocity terms without control inputs:
 
-$$\dot{h}_i(x, t) = 2 (p - p_{o,i})^T (v - v_{o,i})$$
+> **ḣᵢ(x, t) = 2 (p - pₒ,ᵢ)ᵀ (v - vₒ,ᵢ)**
 
-Because $L_g h_i(x) = 0$, standard first-order Control Barrier Functions cannot constrain acceleration inputs directly.
+Because L_g hᵢ(x) = 0, standard first-order Control Barrier Functions cannot constrain acceleration inputs directly.
 
 ### High-Order Formulation (HO-CBF)
 We construct a sequence of higher-order barrier functions:
 
-$$\psi_{0,i}(x) = h_i(x)$$
+* **ψ₀,ᵢ(x)** = hᵢ(x)
+* **ψ₁,ᵢ(x)** = ḣᵢ(x) + γ₁ hᵢ(x)  *(γ₁ > 0)*
 
-$$\psi_{1,i}(x) = \dot{h}_i(x) + \gamma_1 h_i(x) \quad (\gamma_1 > 0)$$
+To enforce forward invariance of the safe set C = {x : h(x) ≥ 0}, we demand:
 
-To enforce forward invariance of the safe set $\mathcal{C} = \{x : h(x) \ge 0\}$, we demand:
+> **ψ̇₁,ᵢ(x) + γ₂ ψ₁,ᵢ(x) ≥ 0  *(γ₂ > 0)***
 
-$$\dot{\psi}_{1,i}(x) + \gamma_2 \psi_{1,i}(x) \ge 0 \quad (\gamma_2 > 0)$$
+Expanding ḧᵢ(x) yields the minimal-intervention linear inequality **A_cbf,i · u ≤ b_cbf,i**:
 
-Expanding $\ddot{h}_i(x)$ yields the minimal-intervention linear inequality $A_{\text{cbf},i} u \le b_{\text{cbf},i}$:
-
-$$\underbrace{-2 (p - p_{o,i})^T}_{A_{\text{cbf},i}} u \le \underbrace{2 \Vert{}v - v_{o,i}\Vert{}^2 + (\gamma_1 + \gamma_2)\dot{h}_i(x) + \gamma_1 \gamma_2 h_i(x)}_{b_{\text{cbf},i}}$$
+* **A_cbf,i** = -2 (p - pₒ,ᵢ)ᵀ
+* **b_cbf,i** = 2 ‖v - vₒ,ᵢ‖² + (γ₁ + γ₂) ḣᵢ(x) + γ₁ γ₂ hᵢ(x)
 
 ---
 
 ## Minimal Intervention Quadratic Program (QP)
 
-At each control frame (e.g. 1 kHz), the safety filter wraps an unconstrained nominal controller $u_{\text{nom}}$ by solving:
+At each control frame (e.g. 1 kHz), the safety filter wraps an unconstrained nominal controller **u_nom** by solving:
 
-$$\min_{u \in \mathbb{R}^2, \delta \ge 0} \frac{1}{2} \Vert{} u - u_{\text{nom}} \Vert{}^2 + \frac{1}{2} p \, \delta^2$$
+> **min_{u ∈ ℝ², δ ≥ 0}  ½ ‖u - u_nom‖² + ½ p δ²**
 
-$$\text{subject to } A_{\text{cbf},i} u + \delta \ge -b_{\text{cbf},i} \quad \forall i \in \{1, \dots, N\}$$
+**Subject to:**
+* **A_cbf,i · u + δ ≥ -b_cbf,i**  *(∀i ∈ {1, ..., N})*
+* **u_min ≤ u ≤ u_max**
 
-$$u_{\min} \le u \le u_{\max}$$
-
-The slack variable $\delta \ge 0$ with penalty parameter $p = 10^5$ guarantees solver feasibility under strict actuator bounds.
+The slack variable δ ≥ 0 with penalty parameter p = 10⁵ guarantees solver feasibility under strict actuator bounds.
 
 ---
 
@@ -59,9 +60,9 @@ The slack variable $\delta \ge 0$ with penalty parameter $p = 10^5$ guarantees s
 
 * **Zero Dynamic Allocation:** Uses static compile-time Eigen dimensioning (`template <size_t MaxObstacles = 16>`) to eliminate `malloc`/`new` inside real-time loops.
 * **Execution Latency:**
-  * $N = 1$ Obstacle: ~14 µs per tick (> 70 kHz)
-  * $N = 16$ Obstacles: ~48 µs per tick (> 20 kHz)
-* **Verification:** Validated via RK4 double-integrator simulation across 600 iterations ($t_f = 6.0\text{ s}$, $dt = 0.01\text{ s}$). Minimum barrier value achieved: $\min_t h(x(t)) = 0.8030 > 0$ (strict safety guaranteed).
+  * N = 1 Obstacle: ~14 µs per tick (> 70 kHz)
+  * N = 16 Obstacles: ~48 µs per tick (> 20 kHz)
+* **Verification:** Validated via RK4 double-integrator simulation across 600 iterations (t_f = 6.0 s, dt = 0.01 s). Minimum barrier value achieved: min_t h(x(t)) = 0.8030 > 0 (strict safety guaranteed).
 
 ---
 
@@ -72,4 +73,3 @@ cbf-safety-filter/
 ├── CMakeLists.txt              # C++ & pybind11 build configuration
 ├── README.md                   # Technical documentation
 ├── setup.py                    # Python installation script
- 
