@@ -1,0 +1,45 @@
+name: ci
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.os }} / ${{ matrix.cxx }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        cxx: [g++, clang++]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Eigen (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libeigen3-dev
+
+      - name: Install Eigen (macOS)
+        if: runner.os == 'macOS'
+        run: brew install eigen
+
+      # The Python bindings need pybind11, which is not needed to verify the
+      # solver itself; the test targets are built directly to keep CI focused
+      # on the part that has correctness tests.
+      - name: Build solver tests
+        env:
+          CXX: ${{ matrix.cxx }}
+        run: |
+          EIGEN=$(pkg-config --cflags eigen3 2>/dev/null || echo "-I/usr/include/eigen3 -I/opt/homebrew/include/eigen3")
+          for t in tests/test_qp.cpp tests/test_opt.cpp tests/bench_qp.cpp; do
+            $CXX -std=c++17 -O2 -Wall -Wextra -Iinclude $EIGEN "$t" -o "$(basename "$t" .cpp)"
+          done
+
+      - name: Run
+        run: |
+          ./test_qp
+          ./test_opt
+          ./bench_qp

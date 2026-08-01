@@ -26,3 +26,20 @@ endif()
 
 pybind11_add_module(cbf_filter_py src/bindings.cpp)
 target_link_libraries(cbf_filter_py PRIVATE Eigen3::Eigen)
+
+# Solver verification and benchmark. test_optimality is the one that matters:
+# it compares the solver against an exhaustive enumeration of every active set
+# of size three or fewer, which for a strictly convex QP in three variables is
+# guaranteed to contain the optimum.
+enable_testing()
+
+add_executable(test_solver     tests/test_qp.cpp)
+add_executable(test_optimality tests/test_opt.cpp)
+add_executable(bench_solver    tests/bench_qp.cpp)
+
+foreach(t test_solver test_optimality bench_solver)
+    target_link_libraries(${t} PRIVATE Eigen3::Eigen)
+endforeach()
+
+add_test(NAME solver     COMMAND test_solver)
+add_test(NAME optimality COMMAND test_optimality)

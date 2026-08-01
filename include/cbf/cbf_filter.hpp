@@ -15,6 +15,8 @@
 #include <algorithm>
 #include <iostream>
 
+#include "cbf/qp_solver.hpp"
+
 namespace cbf {
 
 /**
@@ -138,20 +140,23 @@ public:
         // 1. Compute HO-CBF Constraint Matrix Rows (A_cbf * u + delta >= -b_cbf)
         computeHOConstraints(state, obstacles, num_obstacles, diag);
 
-        // 2. Formulate and Solve QP using Pre-allocated Active-Set / Projective Gradient Method
+        // 2. Solve the QP with a primal active-set method (see qp_solver.hpp).
         Eigen::Vector3d z_sol;
-        bool status = solveQP(u_nom, z_sol);
+        const QPResult qp = qp_.solve(A_qp_, b_qp_, num_rows_, u_nom,
+                                      bounds_.u_min, bounds_.u_max,
+                                      slack_penalty_, z_sol);
 
-        diag.solver_success = status;
-        if (status) {
-            u_safe = z_sol.head<2>();
-            diag.slack_activated = z_sol(2);
-        } else {
-            // Fallback to bounded nominal if QP fails
-            u_safe = u_nom.cwiseMax(bounds_.u_min).cwiseMin(bounds_.u_max);
-        }
+        diag.solver_success = qp.converged;
+        diag.active_constraints = qp.active_constraints;
 
-        return status;
+        // z_sol is feasible whether or not the iteration converged, because
+        // every step is truncated at the first constraint it would cross. The
+        // command is therefore safe either way; converged reports whether it
+        // is also optimal.
+        u_safe = z_sol.head<2>();
+        diag.slack_activated = z_sol(2);
+
+        return qp.converged;
     }
 
 private:
@@ -165,12 +170,19 @@ private:
     // Constraint formulation: A_qp * z >= b_qp
     // Vars z = [u_x, u_y, delta]^T
     // Total constraints = num_obstacles + 2 (actuator u_min/max) + 1 (delta >= 0)
-    static constexpr size_t MAX_CONSTRAINTS = MaxObstacles + 3;
+    // Obstacles + slack non-negativity + four actuator bound rows. The bounds
+    // are explicit constraints rather than a clamp applied afterwards: clamping
+    // returns a feasible command, but it is the projection of the wrong
+    // optimum instead of the optimum of the bounded problem.
+    static constexpr size_t MAX_CONSTRAINTS = MaxObstacles + 5;
+    size_t num_rows_{0};
     
     Eigen::Matrix<double, MAX_CONSTRAINTS, NUM_VARS> A_qp_;
     Eigen::Matrix<double, MAX_CONSTRAINTS, 1> b_qp_;
     Eigen::Matrix<double, NUM_VARS, NUM_VARS> P_;
     Eigen::Matrix<double, NUM_VARS, 1> q_;
+
+    QPSolver<MAX_CONSTRAINTS> qp_;
 
     /**
      * @brief Populate linear inequalities for HO-CBF and Box Bounds into A_qp * z >= b_qp
@@ -234,65 +246,17 @@ private:
         A_qp_(row, 2) = 1.0;
         b_qp_(row)    = 0.0;
         row++;
+
+        // C. Actuator bounds, given to the solver rather than clamped on
+        // afterwards, so the optimiser accounts for them.
+        A_qp_(row, 0) =  1.0; b_qp_(row) =  bounds_.u_min(0); row++;
+        A_qp_(row, 0) = -1.0; b_qp_(row) = -bounds_.u_max(0); row++;
+        A_qp_(row, 1) =  1.0; b_qp_(row) =  bounds_.u_min(1); row++;
+        A_qp_(row, 1) = -1.0; b_qp_(row) = -bounds_.u_max(1); row++;
+
+        num_rows_ = row;
     }
 
-    /**
-     * @brief Efficient Real-Time Quadratic Program Solver (Active-Set Dual Method).
-     * Solves \min_z 0.5 * z^T P z + q^T z s.t. A_qp * z >= b_qp and u_min <= u <= u_max.
-     */
-    bool solveQP(const Eigen::Vector2d& u_nom, Eigen::Vector3d& z_sol) {
-        // Objective: 0.5 * (u_x - u_nom_x)^2 + 0.5 * (u_y - u_nom_y)^2 + 0.5 * slack_penalty * delta^2
-        q_(0) = -u_nom(0);
-        q_(1) = -u_nom(1);
-        q_(2) = 0.0;
-
-        // Unconstrained minimum initialization
-        z_sol(0) = u_nom(0);
-        z_sol(1) = u_nom(1);
-        z_sol(2) = 0.0;
-
-        // Clamp unconstrained u to bounds
-        z_sol(0) = std::clamp(z_sol(0), bounds_.u_min(0), bounds_.u_max(0));
-        z_sol(1) = std::clamp(z_sol(1), bounds_.u_min(1), bounds_.u_max(1));
-
-        // Projected Gradient Iterative Method for real-time guarantee
-        constexpr size_t MAX_ITER = 40;
-        constexpr double STEP_SIZE = 0.005;
-
-        for (size_t iter = 0; iter < MAX_ITER; ++iter) {
-            // Compute Gradient: g = P * z + q
-            Eigen::Vector3d grad;
-            grad(0) = z_sol(0) - u_nom(0);
-            grad(1) = z_sol(1) - u_nom(1);
-            grad(2) = slack_penalty_ * z_sol(2);
-
-            // Subgradient contribution from violated constraints (A_qp * z < b_qp)
-            bool all_satisfied = true;
-            for (size_t r = 0; r < num_obstacles_ + 1; ++r) {
-                const double constraint_val = A_qp_.row(r).dot(z_sol);
-                const double violation = b_qp_(r) - constraint_val;
-                if (violation > 1e-6) {
-                    all_satisfied = false;
-                    // Penalty step away from constraint violation
-                    grad -= 500.0 * violation * A_qp_.row(r).transpose();
-                }
-            }
-
-            // Gradient step update
-            z_sol -= STEP_SIZE * grad;
-
-            // Project onto box bounds
-            z_sol(0) = std::clamp(z_sol(0), bounds_.u_min(0), bounds_.u_max(0));
-            z_sol(1) = std::clamp(z_sol(1), bounds_.u_min(1), bounds_.u_max(1));
-            z_sol(2) = std::max(0.0, z_sol(2));
-
-            if (all_satisfied && iter > 5 && grad.norm() < 1e-3) {
-                break;
-            }
-        }
-
-        return true;
-    }
 };
 
 } // namespace cbf
