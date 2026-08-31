@@ -43,7 +43,9 @@
  *   iterations, 99th percentile 4, one failure to converge.
  * - **Honest failure.** Returns false when the cap is reached, unlike the
  *   previous implementation which always reported success.
- * - **No dynamic allocation.** All storage is fixed-size Eigen.
+ * - **No dynamic allocation.** All storage is fixed-size Eigen, including the
+ *   KKT solve: the working-set system is padded up to a fixed 6x6 block
+ *   rather than sliced into a runtime-sized `MatrixXd`.
  */
 
 #ifndef CBF_QP_SOLVER_HPP
@@ -147,17 +149,28 @@ public:
                 // KKT system for the equality-constrained subproblem:
                 //   [ P   Aw' ] [  d  ]   [ -g ]
                 //   [ Aw   0  ] [ -l  ] = [  0 ]
-                const size_t dim = NUM_VARS + nw;
-                Eigen::Matrix<double, NUM_VARS + NUM_VARS, NUM_VARS + NUM_VARS> K;
-                Eigen::Matrix<double, NUM_VARS + NUM_VARS, 1> rhs;
-                K.setZero();
-                rhs.setZero();
+                //
+                // nw is at most NUM_VARS (3), so the real system is never
+                // larger than 6x6. Rather than slicing a dynamically-sized
+                // MatrixXd out of a fixed buffer -- which forces Eigen to
+                // heap-allocate a copy even though the buffer itself is
+                // fixed-size -- K is padded with an identity block on the
+                // unused rows/columns. The padding is block-diagonal with
+                // the real system, so it changes neither the invertibility
+                // check (det(K) = det(K_real) * det(I_pad)) nor the solution
+                // in the rows/columns that matter; the solve stays a single
+                // fixed-size 6x6 factorization with no runtime-sized type
+                // anywhere in the call.
+                constexpr size_t kFull = NUM_VARS + NUM_VARS;
+                Eigen::Matrix<double, kFull, kFull> K = Eigen::Matrix<double, kFull, kFull>::Identity();
+                Eigen::Matrix<double, kFull, 1> rhs = Eigen::Matrix<double, kFull, 1>::Zero();
                 K.topLeftCorner<NUM_VARS, NUM_VARS>() = P;
                 for (size_t k = 0; k < nw; ++k) {
                     const auto row = A.row(static_cast<int>(W[k]));
                     K.block(NUM_VARS + static_cast<int>(k), 0, 1, NUM_VARS) = row;
                     K.block(0, NUM_VARS + static_cast<int>(k), NUM_VARS, 1) =
                         row.transpose();
+                    K(NUM_VARS + static_cast<int>(k), NUM_VARS + static_cast<int>(k)) = 0.0;
                 }
                 rhs.head<NUM_VARS>() = -g;
 
@@ -165,12 +178,12 @@ public:
                 // the most recently added constraint restores independence;
                 // the alternative, solving anyway, returns a direction that
                 // silently breaks feasibility.
-                Eigen::FullPivLU<Eigen::MatrixXd> lu(K.topLeftCorner(dim, dim));
+                Eigen::FullPivLU<Eigen::Matrix<double, kFull, kFull>> lu(K);
                 if (!lu.isInvertible()) {
                     --nw;
                     continue;
                 }
-                const Eigen::VectorXd sol = lu.solve(rhs.head(dim));
+                const Eigen::Matrix<double, kFull, 1> sol = lu.solve(rhs);
                 d = sol.head<NUM_VARS>();
                 for (size_t k = 0; k < nw; ++k) {
                     lambda(static_cast<int>(k)) = -sol(NUM_VARS + static_cast<int>(k));

@@ -61,5 +61,5 @@ int main(){
     printf("%d problems, checked against exhaustive enumeration:\n",N);
     printf("  suboptimal solutions : %d\n",worse);
     printf("  largest cost gap     : %.3e\n",maxgap);
-    return 0;
+    return worse > 0 ? 1 : 0;
 }

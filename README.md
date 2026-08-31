@@ -1,7 +1,7 @@
 
 # Real-Time High-Order Control Barrier Function (HO-CBF) Safety Filter
 
-[![ci](https://github.com/andrealo20/cbf-safety-filter/actions/workflows/ci.yml/badge.svg)](https://github.com/andrealo20/cbf-safety-filter/actions/workflows/ci.yml)
+[![ci](https://github.com/master-ai0107/ho-cbf-safety-filter/actions/workflows/ci.yml/badge.svg)](https://github.com/master-ai0107/ho-cbf-safety-filter/actions/workflows/ci.yml)
 ![C++17](https://img.shields.io/badge/C%2B%2B-17-blue.svg)
 ![Python](https://img.shields.io/badge/Python-3.8%2B-green.svg)
 ![Eigen](https://img.shields.io/badge/Eigen-3.3%2B-orange.svg)

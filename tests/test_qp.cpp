@@ -43,5 +43,5 @@ int main(){
     printf("  infeasible solutions  : %d\n",infeas);
     printf("  iterations: mean %.2f  median %d  p99 %d  max %d\n",
            (double)iters/N, hist[N/2], hist[(int)(N*0.99)], maxit);
-    return 0;
+    return (fails > 0 || infeas > 0) ? 1 : 0;
 }
